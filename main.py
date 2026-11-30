@@ -33,6 +33,9 @@ from google import genai
 from google.genai import types as genai_types
 
 import clean_twin
+import clip_quality
+import niche_intelligence
+import smart_ending
 import frame_sampler
 import gpu_decode
 import gemini_worker
@@ -1873,7 +1876,7 @@ def auto_hook_clip(clip_path, clip, captions=None, mark=False):
         config = {"text": text, "style": style, "position": "auto",
                   "duration_seconds": seconds}
         place = {"position": "auto", "layout_ranges": clip.get('layout_ranges'),
-                 "has_captions": bool(captions)}
+                 "has_captions": bool(captions or clip.get("source_subtitles_preserved"))}
 
         def note(result):
             if isinstance(result, dict) and result.get("y") is not None:
@@ -2731,6 +2734,18 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         for word in segment.get('words', []):
             words.append({'w': word['word'], 's': word['start'], 'e': word['end']})
 
+    transcript_text = " ".join(
+        str(segment.get("text") or "")
+        for segment in transcript_result.get("segments") or []
+    ).strip()
+    if not transcript_text:
+        transcript_text = " ".join(str(word.get("w") or "") for word in words)
+    niche_profile = niche_intelligence.classify_niche(
+        transcript_text, override=os.environ.get("CLIP_NICHE", "auto"))
+    niche_context = niche_intelligence.prompt_context(niche_profile)
+    print(f"   🧠 Niche: {niche_profile['label']} "
+          f"({niche_profile['confidence']:.0%}) | {niche_profile['format_label']}")
+
     try:
         # Scoring windows must be able to CONTAIN a max-length clip (the detail
         # prompt keeps clips inside their candidate window), so scale them with
@@ -2772,9 +2787,10 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             return out
 
         def _score_prompt(ws):
-            return gemini_worker.SCORE_PROMPT_TEMPLATE.format(
+            prompt = gemini_worker.SCORE_PROMPT_TEMPLATE.format(
                 video_duration=video_duration, language=language,
                 windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+            return niche_context + "\n\n" + prompt
 
         for batch in score_batches(windows, SCORE_BATCH):
             scored.extend(_run_stage_split(
@@ -2811,11 +2827,12 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             # A split batch keeps the full clip-count band: a short list can
             # still hold the best clips, and the model returns fewer anyway.
             def build(ws):
-                return gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
+                prompt = gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
                     video_duration=video_duration, language=language,
                     min_clips=lo, max_clips=hi,
                     min_secs=min_secs, max_secs=max_secs,
                     windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                return niche_context + "\n\n" + prompt
             return build
 
         shorts = []
@@ -2865,11 +2882,37 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             ns, ne = snap_clip_to_words(s.get("start", 0), s.get("end", 0), words, video_duration,
                                         min_duration=min_secs, max_duration=max_secs)
             s["start"], s["end"] = ns, ne
+        # Deterministic editorial QC. Only invalid ranges are rejected;
+        # editorial warnings stay visible for human review.
+        qc_checked = len(shorts)
+        shorts, qc_rejected = clip_quality.assess_clips(
+            shorts, words, video_duration,
+            min_duration=min_secs, max_duration=max_secs)
+        if qc_rejected:
+            print(f"   🧪 Editorial QC rejected {len(qc_rejected)} invalid clip(s).")
+            for rejected in qc_rejected[:10]:
+                print(f"      candidate {rejected['index'] + 1}: "
+                      f"{', '.join(rejected['reason_codes'])}")
+        qc_rated = [c["editorial_qc"]["score"] for c in shorts
+                    if c.get("editorial_qc", {}).get("score") is not None]
+        if qc_rated:
+            print(f"   🧪 Editorial QC: {len(qc_rated)} rated, "
+                  f"average {sum(qc_rated) / len(qc_rated):.0f}/100.")
+        if not shorts:
+            print("❌ Editorial QC rejected every candidate; no valid clips remain.")
+            return None
+
         deduped = dedupe_overlapping(shorts)
-        if len(deduped) < len(shorts):
-            print(f"   Dropped {len(shorts) - len(deduped)} clip(s) overlapping a "
-                  f"better-scored one.")
+        qc_duplicates = len(shorts) - len(deduped)
+        if qc_duplicates:
+            print(f"   Dropped {qc_duplicates} clip(s) overlapping a better-scored one.")
             shorts = deduped
+        quality_gate = {
+            "checked": qc_checked,
+            "accepted": qc_checked - len(qc_rejected),
+            "rejected": len(qc_rejected),
+            "duplicates_removed": qc_duplicates,
+        }
 
         # Aggregate cost across both passes.
         cost_analysis = None
@@ -2886,7 +2929,12 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             print("⚠️ 2-pass returned no clips.")
             return None
 
-        result = {"shorts": shorts}
+        niche_intelligence.annotate_clips(shorts, niche_profile)
+        result = {
+            "shorts": shorts,
+            "quality_gate": quality_gate,
+            "niche_profile": niche_profile,
+        }
         if cost_analysis:
             result["cost_analysis"] = cost_analysis
         return result
@@ -3117,7 +3165,22 @@ def get_visual_clips(video_path, video_duration, language="en", viewer_clips=Non
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         clean.sort(key=lambda c: c["start"])
-        clean = trim_to_best(dedupe_overlapping(clean), v_max_clips)
+        qc_checked = len(clean)
+        clean, qc_rejected = clip_quality.assess_clips(
+            clean, [], video_duration,
+            min_duration=v_min_secs, max_duration=v_max_secs)
+        if qc_rejected:
+            print(f"   🧪 Visual QC rejected {len(qc_rejected)} invalid clip(s).")
+        qc_accepted = len(clean)
+        deduped = dedupe_overlapping(clean)
+        qc_duplicates = len(clean) - len(deduped)
+        trimmed_to_cap = max(0, len(deduped) - v_max_clips)
+        clean = trim_to_best(deduped, v_max_clips)
+        quality_gate = {
+            "checked": qc_checked, "accepted": qc_accepted,
+            "rejected": len(qc_rejected), "duplicates_removed": qc_duplicates,
+            "trimmed_to_cap": trimmed_to_cap,
+        }
 
         if not clean:
             print("⚠️ Vision pass returned no usable clips.")
@@ -3125,7 +3188,23 @@ def get_visual_clips(video_path, video_duration, language="en", viewer_clips=Non
         cost = _sum_costs(costs, model_name)
         if cost:
             print(f"💰 Vision cost ({model_name}): ${cost.get('total_cost', 0):.6f}")
-        result = {"shorts": clean}
+        visual_text = " ".join(
+            str(clip.get(key) or "")
+            for clip in clean
+            for key in ("video_description_for_tiktok",
+                        "video_description_for_instagram",
+                        "video_title_for_youtube_short", "viral_hook_text")
+        )
+        niche_profile = niche_intelligence.classify_niche(
+            visual_text, override=os.environ.get("CLIP_NICHE", "auto"))
+        niche_intelligence.annotate_clips(clean, niche_profile)
+        print(f"   🧠 Visual niche: {niche_profile['label']} "
+              f"({niche_profile['confidence']:.0%}) | {niche_profile['format_label']}")
+        result = {
+            "shorts": clean,
+            "quality_gate": quality_gate,
+            "niche_profile": niche_profile,
+        }
         if cost:
             result["cost_analysis"] = cost
         return result
@@ -3364,12 +3443,14 @@ if __name__ == '__main__':
         except Exception as e:
             print(f"⚠️ Layout choice skipped ({e}) — using the default layout.")
 
-    # Subtitles already burned into the source: trim them off each cut clip so
-    # our captions are the only text layer (burned_subtitles.py). Only when we
-    # caption at all, and never on a vertical source, which is passed through.
+    # Detect source-burned subtitles for both landscape and vertical videos.
+    # Landscape clips can replace the source band with our timed captions;
+    # vertical clips keep their original pixels and must not get duplicate text.
     source_subtitle_band = None
-    if (not args.skip_analysis
-            and os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"):
+    source_is_vertical = False
+    captioning_enabled = os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"
+    smart_ending_enabled = os.environ.get("SMART_ENDING", "1").strip() != "0"
+    if not args.skip_analysis and (captioning_enabled or smart_ending_enabled):
         try:
             import burned_subtitles
             _cap = cv2.VideoCapture(input_video)
@@ -3377,8 +3458,9 @@ if __name__ == '__main__':
             _h = int(_cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             _cap.release()
             from reframe_v2 import source_already_fits
-            if not (_w and _h and source_already_fits(_w, _h, ASPECT_RATIO)):
-                source_subtitle_band = burned_subtitles.detect(input_video)
+            source_is_vertical = bool(
+                _w and _h and source_already_fits(_w, _h, ASPECT_RATIO))
+            source_subtitle_band = burned_subtitles.detect(input_video)
         except Exception as e:
             print(f"⚠️ Burned-in subtitle check skipped ({e}).")
 
@@ -3466,6 +3548,21 @@ if __name__ == '__main__':
                   f"switching to visual analysis.")
             transcript = None
 
+        # Replace source-burned captions only when timed speech words are
+        # available to generate OpenShorts captions from. Subtitle-only or
+        # silent sources must keep their original text rather than crop it.
+        transcript_has_timed_words = bool(smart_ending.transcript_words(transcript))
+        effective_source_subtitle_band = (
+            source_subtitle_band
+            if captioning_enabled and transcript_has_timed_words and not source_is_vertical else None)
+        source_subtitles_preserved = bool(
+            source_subtitle_band and
+            (source_is_vertical or not transcript_has_timed_words or not captioning_enabled))
+        if source_subtitles_preserved:
+            reason = ("vertical source" if source_is_vertical
+                      else "no timed transcript is available to replace them")
+            print(f"   💬 Keeping source subtitles ({reason}); avoiding duplicate captions.")
+
         # 4. Gemini Analysis (transcript-driven, or vision for silent videos)
         early_clips = (early_state or {}).get("clips") if early_state else None
         if (transcript is not None and early_clips
@@ -3495,8 +3592,10 @@ if __name__ == '__main__':
             # --keep-original) or in uploads/ (upload jobs).
             clips_data['source_video'] = os.path.basename(input_video)
             clips_data['output_format'] = output_format
-            if source_subtitle_band:
-                clips_data['source_subtitle_band'] = source_subtitle_band
+            if effective_source_subtitle_band:
+                clips_data['source_subtitle_band'] = effective_source_subtitle_band
+            if source_subtitles_preserved:
+                clips_data['source_subtitles_preserved'] = True
             metadata_file = os.path.join(output_dir, f"{video_title}_metadata.json")
             write_json_atomic(metadata_file, clips_data, indent=2)
             print(f"   Saved metadata to {metadata_file}")
@@ -3511,7 +3610,25 @@ if __name__ == '__main__':
                     import pro_mode
                     clip.update(pro_mode.restore(clip))
                 start = clip['start']
-                end = clip['end']
+                min_clip_seconds, max_clip_seconds = clip_duration_bounds()
+                ending_plan = smart_ending.plan_smart_ending(
+                    clip, transcript, duration, max_duration=max_clip_seconds,
+                    preserve_source_subtitles=source_subtitles_preserved)
+                clip['smart_ending'] = ending_plan
+                clip['source_subtitles_preserved'] = source_subtitles_preserved
+                end = ending_plan['end']
+                clip['end'] = end
+                if ending_plan['extension_seconds'] > 0 and transcript:
+                    qc = clip_quality.assess_clip(
+                        clip, smart_ending.transcript_words(transcript), duration,
+                        min_clip_seconds, max_clip_seconds)
+                    qc.pop('normalized_start', None)
+                    qc.pop('normalized_end', None)
+                    clip['editorial_qc'] = qc
+                if ending_plan['applied']:
+                    print(f"   ✨ Smart ending: {ending_plan['reason']} "
+                          f"(+{ending_plan['extension_seconds']:.2f}s, "
+                          f"fade {ending_plan['fade_out_seconds']:.2f}s)")
                 print(f"\n🎬 Processing Clip {i+1}: {start}s - {end}s")
                 print(f"   Title: {clip.get('video_title_for_youtube_short', 'No Title')}")
 
@@ -3534,7 +3651,7 @@ if __name__ == '__main__':
                     # made. Each worker writes only its own clip dict, so the
                     # re-dump after the pool is race-free.
                     success = render_clip(clip_temp_path, clip_final_path, output_format,
-                                          subtitle_band=source_subtitle_band)
+                                          subtitle_band=effective_source_subtitle_band)
                     if success:
                         print(f"   🎞️ Clip {i+1} framed")
                     deliver_path = clip_final_path
@@ -3558,12 +3675,27 @@ if __name__ == '__main__':
                         deliver_path = base_path = pro[0]
                         words, w_start, w_end = pro[1:]
                         cap_style = clip.get('caption_style')
+                    # Fade the clean picture before hooks/captions are burned.
+                    # The planner guarantees a safe gap after the last spoken
+                    # word; if a pro recut changes the timeline, re-check it.
+                    fade_seconds = smart_ending.safe_fade_seconds(
+                        words, w_start, w_end, ending_plan['fade_out_seconds'],
+                        preserve_source_subtitles=source_subtitles_preserved)
+                    clip['smart_ending']['fade_out_seconds'] = fade_seconds
+                    if success and fade_seconds >= 0.12:
+                        clip['smart_ending']['fade_applied'] = smart_ending.apply_fade_out(
+                            base_path, fade_seconds)
+                    clip['smart_ending']['applied'] = bool(
+                        clip['smart_ending']['extension_seconds'] >= 0.02
+                        or clip['smart_ending']['fade_applied'])
+                    clip['smart_ending']['subtitle_safe'] = True
                     split_ranges = _layouts.split_ranges(clip['layout_ranges'])
                     if success and os.environ.get("AUTO_HOOK") == "1":
                         # Captions ride the hook's ffmpeg (one decode, two
                         # outputs) when both are on; see auto_hook_clip.
                         plan = None
-                        if (clip.get('viral_hook_text') or '').strip():
+                        if (not source_subtitles_preserved
+                                and (clip.get('viral_hook_text') or '').strip()):
                             plan = auto_caption_clip(base_path, words, w_start, w_end,
                                                      split_ranges=split_ranges, plan_only=True,
                                                      style=cap_style)
@@ -3573,7 +3705,7 @@ if __name__ == '__main__':
                             deliver_path, clip['auto_hook'] = hooked
                             captioned = clip['auto_hook'].pop("_captioned", None)
                     if success:
-                        if not captioned:
+                        if not captioned and not source_subtitles_preserved:
                             captioned = auto_caption_clip(
                                 deliver_path, words, w_start, w_end,
                                 split_ranges=split_ranges,
@@ -3640,7 +3772,7 @@ if __name__ == '__main__':
             # Persist per-clip render results added by the workers (auto_hook)
             # so the editor can see what is already burned into each clip.
             if any('auto_hook' in c or 'hook_grounding' in c or 'pro_suggested' in c
-                   for c in shorts):
+                   or 'smart_ending' in c for c in shorts):
                 # Atomic: the dashboard is already reading this file for the
                 # clips announced above (CLIP_READY).
                 write_json_atomic(metadata_file, clips_data, indent=2)

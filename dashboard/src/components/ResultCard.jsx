@@ -979,6 +979,53 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     <div className="flex flex-wrap gap-1.5">
                         {durationReadout && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">{durationReadout}</span>}
                         {resolution && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">{resolution}</span>}
+                        {clip.editorial_qc && (
+                            <span
+                                className={`readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 ${
+                                    clip.editorial_qc.grade === 'strong' ? 'text-ok'
+                                        : clip.editorial_qc.grade === 'acceptable' ? 'text-brass' : 'text-muted'
+                                }`}
+                                title={(clip.editorial_qc.messages || []).join(' ') || 'Clip timing and transcript checks passed.'}
+                            >
+                                {Number.isFinite(clip.editorial_qc.score)
+                                    ? `edit QC ${clip.editorial_qc.score}/100`
+                                    : 'edit QC · timing'}
+                                {clip.editorial_qc.flags?.length > 0
+                                    ? ` · ${clip.editorial_qc.flags.length} flags` : ''}
+                            </span>
+                        )}
+                        {clip.source_subtitles_preserved && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass"
+                                title="The source subtitles are already part of the picture and were kept instead of adding a duplicate caption layer."
+                            >
+                                source subtitles kept
+                            </span>
+                        )}
+                        {clip.smart_ending?.applied && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-ok"
+                                title={`Smart ending: ${clip.smart_ending.reason || 'adjusted'}. Extension: ${clip.smart_ending.extension_seconds || 0}s. Fade: ${clip.smart_ending.fade_out_seconds || 0}s. Subtitle-safe: ${clip.smart_ending.subtitle_safe ? 'yes' : 'no'}.`}
+                            >
+                                smart ending
+                                {clip.smart_ending.extension_seconds > 0
+                                    ? ` · +${clip.smart_ending.extension_seconds.toFixed(1)}s` : ''}
+                                {clip.smart_ending.fade_applied ? ' · fade' : ''}
+                            </span>
+                        )}
+                        {clip.niche_profile && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass"
+                                title={`Niche: ${clip.niche_profile.label}. Format: ${clip.niche_profile.format_label || 'unknown'}. Source: ${clip.niche_profile.source || 'automatic'}. Signals: ${(clip.niche_profile.signals || []).join(', ') || 'none'}.`}
+                            >
+                                {clip.niche_profile.label}
+                                {clip.niche_profile.format && clip.niche_profile.format !== 'unknown'
+                                    ? ` · ${clip.niche_profile.format_label}` : ''}
+                                {clip.niche_profile.source === 'manual'
+                                    ? ' · manual'
+                                    : ` · ${Math.round((clip.niche_profile.confidence || 0) * 100)}%`}
+                            </span>
+                        )}
                         {isPro && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro mode</span>}
                         {!isPro && clip.pro_suggested && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro recommended</span>}
                         <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">#shorts</span>
