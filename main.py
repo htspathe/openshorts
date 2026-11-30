@@ -3675,10 +3675,14 @@ if __name__ == '__main__':
                         words, w_start, w_end, ending_plan['fade_out_seconds'],
                         preserve_source_subtitles=bool(
                             source_subtitle_band and not transcript_has_timed_words))
+                    clip['smart_ending']['fade_out_seconds'] = fade_seconds
                     if success and fade_seconds >= 0.12:
-                        clip['smart_ending']['fade_out_seconds'] = fade_seconds
                         clip['smart_ending']['fade_applied'] = smart_ending.apply_fade_out(
                             base_path, fade_seconds)
+                    clip['smart_ending']['applied'] = bool(
+                        clip['smart_ending']['extension_seconds'] >= 0.02
+                        or clip['smart_ending']['fade_applied'])
+                    clip['smart_ending']['subtitle_safe'] = True
                     split_ranges = _layouts.split_ranges(clip['layout_ranges'])
                     if success and os.environ.get("AUTO_HOOK") == "1":
                         # Captions ride the hook's ffmpeg (one decode, two

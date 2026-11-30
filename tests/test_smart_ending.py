@@ -48,6 +48,17 @@ def test_already_complete_sentence_gets_short_tail():
     assert plan["subtitle_safe"] is True
 
 
+def test_does_not_pull_the_next_sentence_after_an_already_complete_ending():
+    transcript = _transcript([
+        ("That", 10.0, 10.2), ("is", 10.2, 10.3), ("finished.", 10.4, 10.8),
+        ("Next", 11.2, 11.4), ("sentence.", 11.4, 11.9),
+    ])
+    plan = smart_ending.plan_smart_ending(
+        {"start": 0, "end": 10.9}, transcript, 30)
+    assert plan["reason"] == "breathing_room"
+    assert plan["end"] < 11.2
+
+
 def test_does_not_extend_past_source_or_duration_ceiling():
     transcript = _transcript([
         ("because", 59.0, 59.3), ("it", 59.4, 59.5), ("works.", 59.5, 59.9),

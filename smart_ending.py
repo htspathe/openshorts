@@ -141,6 +141,8 @@ def plan_smart_ending(clip, transcript, video_duration, max_duration=60.0,
     max_end = min(source_duration, start + max_duration,
                   original_end + settings["max_extension"])
 
+    last_is_terminal = _is_sentence_end(last["text"])
+
     # If the proposed cut slices a word, at least finish that word when the
     # configured duration and source bounds allow it.
     if last["end"] > original_end + 0.03:
@@ -148,23 +150,25 @@ def plan_smart_ending(clip, transcript, video_duration, max_duration=60.0,
         speech_end = candidate_end
         reason = "complete_cut_word"
 
-    # Prefer the next complete sentence when it is close enough. This also
-    # handles a clip whose final spoken word is a connector such as "because".
-    search_from = max(original_end - 0.12, speech_end - 0.02)
-    for row in rows:
-        if row["start"] < search_from or row["end"] <= speech_end + 0.02:
-            continue
-        if row["end"] > max_end:
-            break
-        if _is_sentence_end(row["text"]):
-            candidate_end = row["end"]
-            speech_end = row["end"]
-            reason = "complete_sentence"
-            break
+    # Only continue looking for a later sentence when the last selected word
+    # is not already terminal. Otherwise we would accidentally pull the next
+    # sentence into a clip that already has a complete ending.
+    if not last_is_terminal:
+        search_from = max(original_end - 0.12, speech_end - 0.02)
+        for row in rows:
+            if row["start"] < search_from or row["end"] <= speech_end + 0.02:
+                continue
+            if row["end"] > max_end:
+                break
+            if _is_sentence_end(row["text"]):
+                candidate_end = row["end"]
+                speech_end = row["end"]
+                reason = "complete_sentence"
+                break
 
     # A sentence that already ends inside the clip still benefits from a
     # little breathing room, provided the extension stays inside all limits.
-    if candidate_end is None and _is_sentence_end(last["text"]):
+    if candidate_end is None and last_is_terminal:
         candidate_end = last["end"]
         speech_end = last["end"]
         reason = "breathing_room"
