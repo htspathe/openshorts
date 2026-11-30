@@ -21,6 +21,14 @@ def test_business_transcript_is_not_mislabelled_as_finance():
     assert result["niche"] == "business"
 
 
+def test_multiword_phrases_and_simple_plurals_are_matched():
+    result = niche.classify_niche(
+        "Notre startup travaille sur le product market fit et la customer acquisition."
+    )
+    assert result["niche"] == "business"
+    assert "product market fit" in result["signals"] or "customer acquisition" in result["signals"]
+
+
 def test_gaming_transcript_detects_video_game_content():
     result = niche.classify_niche(
         "On lance le gameplay de Minecraft. Ce boss fight est incroyable, "

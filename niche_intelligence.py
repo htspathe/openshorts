@@ -307,7 +307,7 @@ def _score_terms(text, terms):
         # Accept a simple plural on the final word (e.g. investment(s),
         # dividende(s), tutoriel(s)) without fuzzy substring matches.
         parts[-1] += "s?"
-        pattern = re.compile(r"(?<![a-z0-9])" + r"\\s+".join(parts) + r"(?![a-z0-9])")
+        pattern = re.compile(r"(?<![a-z0-9])" + r"\s+".join(parts) + r"(?![a-z0-9])")
         count = len(pattern.findall(text))
         if count:
             points = int(weight) * min(count, 3)
