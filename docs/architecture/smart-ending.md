@@ -15,7 +15,7 @@ The Smart Ending Engine reviews every selected clip before the cut is rendered. 
 
 OpenShorts generates its own ASS captions from word timestamps after the clip has been cut and reframed. Smart Ending updates the clip end before this step, so the same transcript supplies any additional words and their correct relative timestamps. The fade is applied to the clean video before the hook and captions are burned, and its duration is clamped so the last subtitle cue remains fully readable.
 
-The existing burned-subtitle detector identifies source captions that are part of the pixels. On landscape sources with timed speech, the current pipeline removes the detected source subtitle band and generates OpenShorts captions from the audio transcript. On vertical sources, it keeps the original subtitle pixels and skips duplicate generated captions. When no timed transcript is available, it also preserves detected source subtitles instead of cropping away the only captions.
+The existing burned-subtitle detector identifies source captions that are part of the pixels. On landscape sources with timed speech, the current pipeline removes the detected source subtitle band and generates OpenShorts captions from the audio transcript. On vertical sources where the detector finds burned-in subtitles, it keeps the original subtitle pixels and skips duplicate generated captions. When no timed transcript is available, it also preserves detected source subtitles instead of cropping away the only captions.
 
 ## Configuration
 

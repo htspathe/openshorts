@@ -16,3 +16,4 @@ def test_source_subtitles_are_not_removed_without_timed_transcript():
     assert "source_subtitles_preserved" in source
     assert "captioning_enabled" in source
     assert "smart_ending_enabled" in source
+    assert "transcript_has_timed_words = bool(smart_ending.transcript_words(transcript))" in source

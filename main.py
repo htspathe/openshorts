@@ -3551,11 +3551,7 @@ if __name__ == '__main__':
         # Replace source-burned captions only when timed speech words are
         # available to generate OpenShorts captions from. Subtitle-only or
         # silent sources must keep their original text rather than crop it.
-        transcript_has_timed_words = bool(
-            transcript and any(
-                segment.get("words")
-                for segment in transcript.get("segments", [])
-                if isinstance(segment, dict)))
+        transcript_has_timed_words = bool(smart_ending.transcript_words(transcript))
         effective_source_subtitle_band = (
             source_subtitle_band
             if captioning_enabled and transcript_has_timed_words and not source_is_vertical else None)
