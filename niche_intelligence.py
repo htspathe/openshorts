@@ -216,9 +216,9 @@ _PROFILES = {
     "podcast": {
         "label": "Podcast & conversation",
         "terms": [
-            ("podcast", 3), ("interview", 2), ("entretien", 2),
-            ("invité", 2), ("guest", 2), ("conversation", 1),
-            ("débat", 1), ("roundtable", 2), ("table ronde", 2),
+            # Explicit podcast/roundtable signals only. Generic interview cues
+            # belong to the separate format detector, not the subject niche.
+            ("podcast", 3), ("roundtable", 2), ("table ronde", 2),
         ],
         "priorities": [
             "Strong opinions, disagreement, surprising answers and personal anecdotes",
@@ -297,12 +297,22 @@ def _normalise(value):
 def _score_terms(text, terms):
     scores = 0
     matched = []
+    seen = set()
     for phrase, weight in terms:
         needle = _normalise(phrase).strip()
-        count = text.count(" " + needle + " ")
+        if not needle or needle in seen:
+            continue
+        seen.add(needle)
+        parts = [re.escape(part) for part in needle.split()]
+        # Accept a simple plural on the final word (e.g. investment(s),
+        # dividende(s), tutoriel(s)) without fuzzy substring matches.
+        parts[-1] += "s?"
+        pattern = re.compile(r"(?<![a-z0-9])" + r"\\s+".join(parts) + r"(?![a-z0-9])")
+        count = len(pattern.findall(text))
         if count:
-            scores += int(weight) * min(count, 3)
-            matched.append((int(weight) * min(count, 3), phrase))
+            points = int(weight) * min(count, 3)
+            scores += points
+            matched.append((points, phrase))
     matched.sort(key=lambda item: (-item[0], item[1]))
     return scores, [phrase for _, phrase in matched[:5]]
 

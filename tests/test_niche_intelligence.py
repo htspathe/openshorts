@@ -3,8 +3,8 @@ import niche_intelligence as niche
 
 def test_french_finance_transcript_is_classified_as_finance():
     result = niche.classify_niche(
-        "Dans cet épisode, on parle d'investissement, de rendement, "
-        "de portefeuille, de bourse et de dividendes."
+        "Dans cet épisode, on parle d'investissements, de rendements, "
+        "de portefeuilles, de bourse et de dividendes."
     )
     assert result["niche"] == "finance"
     assert result["format"] == "podcast"
@@ -54,7 +54,7 @@ def test_format_is_detected_separately_from_the_niche():
     assert result["format"] == "podcast"
 
 
-def test_generic_interview_falls_back_to_podcast_profile():
+def test_generic_interview_uses_podcast_fallback_profile():
     result = niche.classify_niche(
         "Dans cet épisode, notre invité partage son expérience et répond "
         "aux questions pendant cette conversation."
