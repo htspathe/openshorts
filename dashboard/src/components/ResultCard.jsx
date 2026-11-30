@@ -994,6 +994,17 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                                     ? ` · ${clip.editorial_qc.flags.length} flags` : ''}
                             </span>
                         )}
+                        {clip.smart_ending?.applied && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-ok"
+                                title={`Smart ending: ${clip.smart_ending.reason || 'adjusted'}. Extension: ${clip.smart_ending.extension_seconds || 0}s. Fade: ${clip.smart_ending.fade_out_seconds || 0}s. Subtitle-safe: ${clip.smart_ending.subtitle_safe ? 'yes' : 'no'}.`}
+                            >
+                                smart ending
+                                {clip.smart_ending.extension_seconds > 0
+                                    ? ` · +${clip.smart_ending.extension_seconds.toFixed(1)}s` : ''}
+                                {clip.smart_ending.fade_applied ? ' · fade' : ''}
+                            </span>
+                        )}
                         {clip.niche_profile && (
                             <span
                                 className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass"

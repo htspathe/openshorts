@@ -35,6 +35,7 @@ from google.genai import types as genai_types
 import clean_twin
 import clip_quality
 import niche_intelligence
+import smart_ending
 import frame_sampler
 import gpu_decode
 import gemini_worker
@@ -3544,6 +3545,19 @@ if __name__ == '__main__':
                   f"switching to visual analysis.")
             transcript = None
 
+        # Replace source-burned captions only when timed speech words are
+        # available to generate OpenShorts captions from. Subtitle-only or
+        # silent sources must keep their original text rather than crop it.
+        transcript_has_timed_words = bool(
+            transcript and any(
+                segment.get("words")
+                for segment in transcript.get("segments", [])
+                if isinstance(segment, dict)))
+        effective_source_subtitle_band = (
+            source_subtitle_band if transcript_has_timed_words else None)
+        if source_subtitle_band and not transcript_has_timed_words:
+            print("   💬 Keeping source subtitles: no timed transcript is available to replace them.")
+
         # 4. Gemini Analysis (transcript-driven, or vision for silent videos)
         early_clips = (early_state or {}).get("clips") if early_state else None
         if (transcript is not None and early_clips
@@ -3573,8 +3587,8 @@ if __name__ == '__main__':
             # --keep-original) or in uploads/ (upload jobs).
             clips_data['source_video'] = os.path.basename(input_video)
             clips_data['output_format'] = output_format
-            if source_subtitle_band:
-                clips_data['source_subtitle_band'] = source_subtitle_band
+            if effective_source_subtitle_band:
+                clips_data['source_subtitle_band'] = effective_source_subtitle_band
             metadata_file = os.path.join(output_dir, f"{video_title}_metadata.json")
             write_json_atomic(metadata_file, clips_data, indent=2)
             print(f"   Saved metadata to {metadata_file}")
@@ -3589,7 +3603,25 @@ if __name__ == '__main__':
                     import pro_mode
                     clip.update(pro_mode.restore(clip))
                 start = clip['start']
-                end = clip['end']
+                min_clip_seconds, max_clip_seconds = clip_duration_bounds()
+                ending_plan = smart_ending.plan_smart_ending(
+                    clip, transcript, duration, max_duration=max_clip_seconds,
+                    preserve_source_subtitles=bool(
+                        source_subtitle_band and not transcript_has_timed_words))
+                clip['smart_ending'] = ending_plan
+                end = ending_plan['end']
+                clip['end'] = end
+                if ending_plan['extension_seconds'] > 0 and transcript:
+                    qc = clip_quality.assess_clip(
+                        clip, smart_ending.transcript_words(transcript), duration,
+                        min_clip_seconds, max_clip_seconds)
+                    qc.pop('normalized_start', None)
+                    qc.pop('normalized_end', None)
+                    clip['editorial_qc'] = qc
+                if ending_plan['applied']:
+                    print(f"   ✨ Smart ending: {ending_plan['reason']} "
+                          f"(+{ending_plan['extension_seconds']:.2f}s, "
+                          f"fade {ending_plan['fade_out_seconds']:.2f}s)")
                 print(f"\n🎬 Processing Clip {i+1}: {start}s - {end}s")
                 print(f"   Title: {clip.get('video_title_for_youtube_short', 'No Title')}")
 
@@ -3612,7 +3644,7 @@ if __name__ == '__main__':
                     # made. Each worker writes only its own clip dict, so the
                     # re-dump after the pool is race-free.
                     success = render_clip(clip_temp_path, clip_final_path, output_format,
-                                          subtitle_band=source_subtitle_band)
+                                          subtitle_band=effective_source_subtitle_band)
                     if success:
                         print(f"   🎞️ Clip {i+1} framed")
                     deliver_path = clip_final_path
@@ -3636,6 +3668,17 @@ if __name__ == '__main__':
                         deliver_path = base_path = pro[0]
                         words, w_start, w_end = pro[1:]
                         cap_style = clip.get('caption_style')
+                    # Fade the clean picture before hooks/captions are burned.
+                    # The planner guarantees a safe gap after the last spoken
+                    # word; if a pro recut changes the timeline, re-check it.
+                    fade_seconds = smart_ending.safe_fade_seconds(
+                        words, w_start, w_end, ending_plan['fade_out_seconds'],
+                        preserve_source_subtitles=bool(
+                            source_subtitle_band and not transcript_has_timed_words))
+                    if success and fade_seconds >= 0.12:
+                        clip['smart_ending']['fade_out_seconds'] = fade_seconds
+                        clip['smart_ending']['fade_applied'] = smart_ending.apply_fade_out(
+                            base_path, fade_seconds)
                     split_ranges = _layouts.split_ranges(clip['layout_ranges'])
                     if success and os.environ.get("AUTO_HOOK") == "1":
                         # Captions ride the hook's ffmpeg (one decode, two
@@ -3718,7 +3761,7 @@ if __name__ == '__main__':
             # Persist per-clip render results added by the workers (auto_hook)
             # so the editor can see what is already burned into each clip.
             if any('auto_hook' in c or 'hook_grounding' in c or 'pro_suggested' in c
-                   for c in shorts):
+                   or 'smart_ending' in c for c in shorts):
                 # Atomic: the dashboard is already reading this file for the
                 # clips announced above (CLIP_READY).
                 write_json_atomic(metadata_file, clips_data, indent=2)
