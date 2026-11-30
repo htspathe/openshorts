@@ -176,6 +176,19 @@ def plan_smart_ending(clip, transcript, video_duration, max_duration=60.0,
     new_end = original_end
     if candidate_end is not None and candidate_end > start:
         target_end = candidate_end + settings["tail_padding"]
+
+        # Leave a clean gap before the next spoken word. A sentence can be
+        # complete while another sentence starts shortly afterwards; the
+        # breathing tail must not drift into that next sentence.
+        next_speech_start = next(
+            (row["start"] for row in rows
+             if row["start"] >= candidate_end - 0.02
+             and row["end"] > candidate_end + 0.02),
+            None,
+        )
+        if next_speech_start is not None:
+            target_end = min(target_end, max(candidate_end, next_speech_start - 0.05))
+
         new_end = min(max_end, max(original_end, target_end))
         if new_end < candidate_end:
             new_end = original_end
