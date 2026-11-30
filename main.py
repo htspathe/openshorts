@@ -33,6 +33,7 @@ from google import genai
 from google.genai import types as genai_types
 
 import clean_twin
+import clip_quality
 import frame_sampler
 import gpu_decode
 import gemini_worker
@@ -2865,11 +2866,37 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             ns, ne = snap_clip_to_words(s.get("start", 0), s.get("end", 0), words, video_duration,
                                         min_duration=min_secs, max_duration=max_secs)
             s["start"], s["end"] = ns, ne
+        # Deterministic editorial QC. Only invalid ranges are rejected;
+        # editorial warnings stay visible for human review.
+        qc_checked = len(shorts)
+        shorts, qc_rejected = clip_quality.assess_clips(
+            shorts, words, video_duration,
+            min_duration=min_secs, max_duration=max_secs)
+        if qc_rejected:
+            print(f"   🧪 Editorial QC rejected {len(qc_rejected)} invalid clip(s).")
+            for rejected in qc_rejected[:10]:
+                print(f"      candidate {rejected['index'] + 1}: "
+                      f"{', '.join(rejected['reason_codes'])}")
+        qc_rated = [c["editorial_qc"]["score"] for c in shorts
+                    if c.get("editorial_qc", {}).get("score") is not None]
+        if qc_rated:
+            print(f"   🧪 Editorial QC: {len(qc_rated)} rated, "
+                  f"average {sum(qc_rated) / len(qc_rated):.0f}/100.")
+        if not shorts:
+            print("❌ Editorial QC rejected every candidate; no valid clips remain.")
+            return None
+
         deduped = dedupe_overlapping(shorts)
-        if len(deduped) < len(shorts):
-            print(f"   Dropped {len(shorts) - len(deduped)} clip(s) overlapping a "
-                  f"better-scored one.")
+        qc_duplicates = len(shorts) - len(deduped)
+        if qc_duplicates:
+            print(f"   Dropped {qc_duplicates} clip(s) overlapping a better-scored one.")
             shorts = deduped
+        quality_gate = {
+            "checked": qc_checked,
+            "accepted": qc_checked - len(qc_rejected),
+            "rejected": len(qc_rejected),
+            "duplicates_removed": qc_duplicates,
+        }
 
         # Aggregate cost across both passes.
         cost_analysis = None
@@ -2886,7 +2913,7 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             print("⚠️ 2-pass returned no clips.")
             return None
 
-        result = {"shorts": shorts}
+        result = {"shorts": shorts, "quality_gate": quality_gate}
         if cost_analysis:
             result["cost_analysis"] = cost_analysis
         return result
@@ -3117,7 +3144,22 @@ def get_visual_clips(video_path, video_duration, language="en", viewer_clips=Non
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
         clean.sort(key=lambda c: c["start"])
-        clean = trim_to_best(dedupe_overlapping(clean), v_max_clips)
+        qc_checked = len(clean)
+        clean, qc_rejected = clip_quality.assess_clips(
+            clean, [], video_duration,
+            min_duration=v_min_secs, max_duration=v_max_secs)
+        if qc_rejected:
+            print(f"   🧪 Visual QC rejected {len(qc_rejected)} invalid clip(s).")
+        qc_accepted = len(clean)
+        deduped = dedupe_overlapping(clean)
+        qc_duplicates = len(clean) - len(deduped)
+        trimmed_to_cap = max(0, len(deduped) - v_max_clips)
+        clean = trim_to_best(deduped, v_max_clips)
+        quality_gate = {
+            "checked": qc_checked, "accepted": qc_accepted,
+            "rejected": len(qc_rejected), "duplicates_removed": qc_duplicates,
+            "trimmed_to_cap": trimmed_to_cap,
+        }
 
         if not clean:
             print("⚠️ Vision pass returned no usable clips.")
@@ -3125,7 +3167,7 @@ def get_visual_clips(video_path, video_duration, language="en", viewer_clips=Non
         cost = _sum_costs(costs, model_name)
         if cost:
             print(f"💰 Vision cost ({model_name}): ${cost.get('total_cost', 0):.6f}")
-        result = {"shorts": clean}
+        result = {"shorts": clean, "quality_gate": quality_gate}
         if cost:
             result["cost_analysis"] = cost
         return result

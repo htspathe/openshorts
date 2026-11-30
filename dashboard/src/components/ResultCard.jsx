@@ -979,6 +979,21 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     <div className="flex flex-wrap gap-1.5">
                         {durationReadout && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">{durationReadout}</span>}
                         {resolution && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">{resolution}</span>}
+                        {clip.editorial_qc && (
+                            <span
+                                className={`readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 ${
+                                    clip.editorial_qc.grade === 'strong' ? 'text-ok'
+                                        : clip.editorial_qc.grade === 'acceptable' ? 'text-brass' : 'text-muted'
+                                }`}
+                                title={(clip.editorial_qc.messages || []).join(' ') || 'Clip timing and transcript checks passed.'}
+                            >
+                                {Number.isFinite(clip.editorial_qc.score)
+                                    ? `edit QC ${clip.editorial_qc.score}/100`
+                                    : 'edit QC · timing'}
+                                {clip.editorial_qc.flags?.length > 0
+                                    ? ` · ${clip.editorial_qc.flags.length} flags` : ''}
+                            </span>
+                        )}
                         {isPro && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro mode</span>}
                         {!isPro && clip.pro_suggested && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro recommended</span>}
                         <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">#shorts</span>
