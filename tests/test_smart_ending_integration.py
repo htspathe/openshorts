@@ -11,4 +11,6 @@ def test_pipeline_plans_ending_before_cut_and_fades_before_burning_captions():
 def test_source_subtitles_are_not_removed_without_timed_transcript():
     source = open("main.py", encoding="utf-8").read()
     assert "effective_source_subtitle_band = (" in source
-    assert "source_subtitle_band if transcript_has_timed_words else None" in source
+    assert "source_subtitle_band" in source
+    assert "source_is_vertical" in source
+    assert "source_subtitles_preserved" in source

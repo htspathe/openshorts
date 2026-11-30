@@ -90,6 +90,19 @@ def test_preserves_source_subtitles_when_no_timed_transcript_can_replace_them():
     assert plan["reason"] == "preserve_source_subtitles"
 
 
+def test_preserved_source_subtitles_disable_fade_but_allow_safe_extension():
+    transcript = _transcript([
+        ("because", 19.0, 19.3), ("we", 19.4, 19.5),
+        ("finished.", 20.0, 20.5),
+    ])
+    plan = smart_ending.plan_smart_ending(
+        {"start": 0, "end": 19.6}, transcript, 40,
+        preserve_source_subtitles=True)
+    assert plan["end"] > 19.6
+    assert plan["fade_out_seconds"] == 0
+    assert plan["subtitle_safe"] is True
+
+
 def test_visual_only_clip_gets_fade_without_sentence_extension():
     plan = smart_ending.plan_smart_ending(
         {"start": 0, "end": 20}, {"segments": []}, 30)

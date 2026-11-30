@@ -994,6 +994,14 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                                     ? ` · ${clip.editorial_qc.flags.length} flags` : ''}
                             </span>
                         )}
+                        {clip.source_subtitles_preserved && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass"
+                                title="The source subtitles are already part of the picture and were kept instead of adding a duplicate caption layer."
+                            >
+                                source subtitles kept
+                            </span>
+                        )}
                         {clip.smart_ending?.applied && (
                             <span
                                 className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-ok"

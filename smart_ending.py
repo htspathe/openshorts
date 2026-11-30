@@ -188,7 +188,7 @@ def plan_smart_ending(clip, transcript, video_duration, max_duration=60.0,
 
     available_tail = max(0.0, new_end - speech_end)
     safe_fade = max(0.0, available_tail - 0.08)
-    fade = min(settings["fade"], safe_fade)
+    fade = 0.0 if preserve_source_subtitles else min(settings["fade"], safe_fade)
     if fade < 0.12:
         fade = 0.0
 

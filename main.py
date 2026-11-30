@@ -1876,7 +1876,7 @@ def auto_hook_clip(clip_path, clip, captions=None, mark=False):
         config = {"text": text, "style": style, "position": "auto",
                   "duration_seconds": seconds}
         place = {"position": "auto", "layout_ranges": clip.get('layout_ranges'),
-                 "has_captions": bool(captions)}
+                 "has_captions": bool(captions or clip.get("source_subtitles_preserved"))}
 
         def note(result):
             if isinstance(result, dict) and result.get("y") is not None:
@@ -3443,10 +3443,11 @@ if __name__ == '__main__':
         except Exception as e:
             print(f"⚠️ Layout choice skipped ({e}) — using the default layout.")
 
-    # Subtitles already burned into the source: trim them off each cut clip so
-    # our captions are the only text layer (burned_subtitles.py). Only when we
-    # caption at all, and never on a vertical source, which is passed through.
+    # Detect source-burned subtitles for both landscape and vertical videos.
+    # Landscape clips can replace the source band with our timed captions;
+    # vertical clips keep their original pixels and must not get duplicate text.
     source_subtitle_band = None
+    source_is_vertical = False
     if (not args.skip_analysis
             and os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"):
         try:
@@ -3456,8 +3457,9 @@ if __name__ == '__main__':
             _h = int(_cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             _cap.release()
             from reframe_v2 import source_already_fits
-            if not (_w and _h and source_already_fits(_w, _h, ASPECT_RATIO)):
-                source_subtitle_band = burned_subtitles.detect(input_video)
+            source_is_vertical = bool(
+                _w and _h and source_already_fits(_w, _h, ASPECT_RATIO))
+            source_subtitle_band = burned_subtitles.detect(input_video)
         except Exception as e:
             print(f"⚠️ Burned-in subtitle check skipped ({e}).")
 
@@ -3554,9 +3556,15 @@ if __name__ == '__main__':
                 for segment in transcript.get("segments", [])
                 if isinstance(segment, dict)))
         effective_source_subtitle_band = (
-            source_subtitle_band if transcript_has_timed_words else None)
-        if source_subtitle_band and not transcript_has_timed_words:
-            print("   💬 Keeping source subtitles: no timed transcript is available to replace them.")
+            source_subtitle_band
+            if transcript_has_timed_words and not source_is_vertical else None)
+        source_subtitles_preserved = bool(
+            source_subtitle_band and
+            (source_is_vertical or not transcript_has_timed_words))
+        if source_subtitles_preserved:
+            reason = ("vertical source" if source_is_vertical
+                      else "no timed transcript is available to replace them")
+            print(f"   💬 Keeping source subtitles ({reason}); avoiding duplicate captions.")
 
         # 4. Gemini Analysis (transcript-driven, or vision for silent videos)
         early_clips = (early_state or {}).get("clips") if early_state else None
@@ -3589,6 +3597,8 @@ if __name__ == '__main__':
             clips_data['output_format'] = output_format
             if effective_source_subtitle_band:
                 clips_data['source_subtitle_band'] = effective_source_subtitle_band
+            if source_subtitles_preserved:
+                clips_data['source_subtitles_preserved'] = True
             metadata_file = os.path.join(output_dir, f"{video_title}_metadata.json")
             write_json_atomic(metadata_file, clips_data, indent=2)
             print(f"   Saved metadata to {metadata_file}")
@@ -3606,9 +3616,9 @@ if __name__ == '__main__':
                 min_clip_seconds, max_clip_seconds = clip_duration_bounds()
                 ending_plan = smart_ending.plan_smart_ending(
                     clip, transcript, duration, max_duration=max_clip_seconds,
-                    preserve_source_subtitles=bool(
-                        source_subtitle_band and not transcript_has_timed_words))
+                    preserve_source_subtitles=source_subtitles_preserved)
                 clip['smart_ending'] = ending_plan
+                clip['source_subtitles_preserved'] = source_subtitles_preserved
                 end = ending_plan['end']
                 clip['end'] = end
                 if ending_plan['extension_seconds'] > 0 and transcript:
@@ -3673,8 +3683,7 @@ if __name__ == '__main__':
                     # word; if a pro recut changes the timeline, re-check it.
                     fade_seconds = smart_ending.safe_fade_seconds(
                         words, w_start, w_end, ending_plan['fade_out_seconds'],
-                        preserve_source_subtitles=bool(
-                            source_subtitle_band and not transcript_has_timed_words))
+                        preserve_source_subtitles=source_subtitles_preserved)
                     clip['smart_ending']['fade_out_seconds'] = fade_seconds
                     if success and fade_seconds >= 0.12:
                         clip['smart_ending']['fade_applied'] = smart_ending.apply_fade_out(
@@ -3688,7 +3697,8 @@ if __name__ == '__main__':
                         # Captions ride the hook's ffmpeg (one decode, two
                         # outputs) when both are on; see auto_hook_clip.
                         plan = None
-                        if (clip.get('viral_hook_text') or '').strip():
+                        if (not source_subtitles_preserved
+                                and (clip.get('viral_hook_text') or '').strip()):
                             plan = auto_caption_clip(base_path, words, w_start, w_end,
                                                      split_ranges=split_ranges, plan_only=True,
                                                      style=cap_style)
@@ -3698,7 +3708,7 @@ if __name__ == '__main__':
                             deliver_path, clip['auto_hook'] = hooked
                             captioned = clip['auto_hook'].pop("_captioned", None)
                     if success:
-                        if not captioned:
+                        if not captioned and not source_subtitles_preserved:
                             captioned = auto_caption_clip(
                                 deliver_path, words, w_start, w_end,
                                 split_ranges=split_ranges,
