@@ -34,6 +34,7 @@ from google.genai import types as genai_types
 
 import clean_twin
 import clip_quality
+import niche_intelligence
 import frame_sampler
 import gpu_decode
 import gemini_worker
@@ -2732,6 +2733,18 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         for word in segment.get('words', []):
             words.append({'w': word['word'], 's': word['start'], 'e': word['end']})
 
+    transcript_text = " ".join(
+        str(segment.get("text") or "")
+        for segment in transcript_result.get("segments") or []
+    ).strip()
+    if not transcript_text:
+        transcript_text = " ".join(str(word.get("w") or "") for word in words)
+    niche_profile = niche_intelligence.classify_niche(
+        transcript_text, override=os.environ.get("CLIP_NICHE", "auto"))
+    niche_context = niche_intelligence.prompt_context(niche_profile)
+    print(f"   🧠 Niche: {niche_profile['label']} "
+          f"({niche_profile['confidence']:.0%}) | {niche_profile['format_label']}")
+
     try:
         # Scoring windows must be able to CONTAIN a max-length clip (the detail
         # prompt keeps clips inside their candidate window), so scale them with
@@ -2773,9 +2786,10 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             return out
 
         def _score_prompt(ws):
-            return gemini_worker.SCORE_PROMPT_TEMPLATE.format(
+            prompt = gemini_worker.SCORE_PROMPT_TEMPLATE.format(
                 video_duration=video_duration, language=language,
                 windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+            return niche_context + "\n\n" + prompt
 
         for batch in score_batches(windows, SCORE_BATCH):
             scored.extend(_run_stage_split(
@@ -2812,11 +2826,12 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             # A split batch keeps the full clip-count band: a short list can
             # still hold the best clips, and the model returns fewer anyway.
             def build(ws):
-                return gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
+                prompt = gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
                     video_duration=video_duration, language=language,
                     min_clips=lo, max_clips=hi,
                     min_secs=min_secs, max_secs=max_secs,
                     windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                return niche_context + "\n\n" + prompt
             return build
 
         shorts = []
@@ -2913,7 +2928,12 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             print("⚠️ 2-pass returned no clips.")
             return None
 
-        result = {"shorts": shorts, "quality_gate": quality_gate}
+        niche_intelligence.annotate_clips(shorts, niche_profile)
+        result = {
+            "shorts": shorts,
+            "quality_gate": quality_gate,
+            "niche_profile": niche_profile,
+        }
         if cost_analysis:
             result["cost_analysis"] = cost_analysis
         return result
@@ -3167,7 +3187,23 @@ def get_visual_clips(video_path, video_duration, language="en", viewer_clips=Non
         cost = _sum_costs(costs, model_name)
         if cost:
             print(f"💰 Vision cost ({model_name}): ${cost.get('total_cost', 0):.6f}")
-        result = {"shorts": clean, "quality_gate": quality_gate}
+        visual_text = " ".join(
+            str(clip.get(key) or "")
+            for clip in clean
+            for key in ("video_description_for_tiktok",
+                        "video_description_for_instagram",
+                        "video_title_for_youtube_short", "viral_hook_text")
+        )
+        niche_profile = niche_intelligence.classify_niche(
+            visual_text, override=os.environ.get("CLIP_NICHE", "auto"))
+        niche_intelligence.annotate_clips(clean, niche_profile)
+        print(f"   🧠 Visual niche: {niche_profile['label']} "
+              f"({niche_profile['confidence']:.0%}) | {niche_profile['format_label']}")
+        result = {
+            "shorts": clean,
+            "quality_gate": quality_gate,
+            "niche_profile": niche_profile,
+        }
         if cost:
             result["cost_analysis"] = cost
         return result

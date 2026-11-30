@@ -994,6 +994,19 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                                     ? ` · ${clip.editorial_qc.flags.length} flags` : ''}
                             </span>
                         )}
+                        {clip.niche_profile && (
+                            <span
+                                className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass"
+                                title={`Niche: ${clip.niche_profile.label}. Format: ${clip.niche_profile.format_label || 'unknown'}. Source: ${clip.niche_profile.source || 'automatic'}. Signals: ${(clip.niche_profile.signals || []).join(', ') || 'none'}.`}
+                            >
+                                {clip.niche_profile.label}
+                                {clip.niche_profile.format && clip.niche_profile.format !== 'unknown'
+                                    ? ` · ${clip.niche_profile.format_label}` : ''}
+                                {clip.niche_profile.source === 'manual'
+                                    ? ' · manual'
+                                    : ` · ${Math.round((clip.niche_profile.confidence || 0) * 100)}%`}
+                            </span>
+                        )}
                         {isPro && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro mode</span>}
                         {!isPro && clip.pro_suggested && <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0 text-brass">pro recommended</span>}
                         <span className="readout bg-paper3 px-2 py-0.5 rounded-full shrink-0">#shorts</span>
