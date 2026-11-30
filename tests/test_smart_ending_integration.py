@@ -14,3 +14,5 @@ def test_source_subtitles_are_not_removed_without_timed_transcript():
     assert "source_subtitle_band" in source
     assert "source_is_vertical" in source
     assert "source_subtitles_preserved" in source
+    assert "captioning_enabled" in source
+    assert "smart_ending_enabled" in source

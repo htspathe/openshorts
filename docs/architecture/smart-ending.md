@@ -26,4 +26,4 @@ SMART_ENDING=1
 SMART_ENDING_INTENSITY=balanced
 ```
 
-Supported intensities: light, balanced, strong. Set SMART_ENDING=0 to disable both automatic end adjustment and fade. No new dependency or external API call is required.
+Supported intensities: light, balanced, strong. Set SMART_ENDING=0 to disable both automatic end adjustment and fade. No new dependency is required. Sentence detection and fades use local word timestamps and FFmpeg; source-subtitle inspection reuses the existing Gemini-based burned-subtitle detector.

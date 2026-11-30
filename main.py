@@ -3448,8 +3448,9 @@ if __name__ == '__main__':
     # vertical clips keep their original pixels and must not get duplicate text.
     source_subtitle_band = None
     source_is_vertical = False
-    if (not args.skip_analysis
-            and os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"):
+    captioning_enabled = os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"
+    smart_ending_enabled = os.environ.get("SMART_ENDING", "1").strip() != "0"
+    if not args.skip_analysis and (captioning_enabled or smart_ending_enabled):
         try:
             import burned_subtitles
             _cap = cv2.VideoCapture(input_video)
@@ -3557,10 +3558,10 @@ if __name__ == '__main__':
                 if isinstance(segment, dict)))
         effective_source_subtitle_band = (
             source_subtitle_band
-            if transcript_has_timed_words and not source_is_vertical else None)
+            if captioning_enabled and transcript_has_timed_words and not source_is_vertical else None)
         source_subtitles_preserved = bool(
             source_subtitle_band and
-            (source_is_vertical or not transcript_has_timed_words))
+            (source_is_vertical or not transcript_has_timed_words or not captioning_enabled))
         if source_subtitles_preserved:
             reason = ("vertical source" if source_is_vertical
                       else "no timed transcript is available to replace them")
